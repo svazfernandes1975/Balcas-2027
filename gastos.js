@@ -969,6 +969,34 @@ function bindOW(){$$('[data-ow],[data-op]',$('#v-orc')).forEach(function(b){b.on
   rOrcTab();window.scrollTo(0,y);var n=$('[data-'+k+'="'+v+'"]',$('#v-orc'));if(n)n.focus({preventScroll:true})}})}
 try{if(/[?&]aba=orcamento/.test(location.search)){tab='orc';orcView='tab';sessionStorage.setItem('gx-tab','orc');sessionStorage.setItem('gx-orc','tab');history.replaceState(null,'',location.pathname)}}catch(e){}
 try{if(/[?&]aba=lancar/.test(location.search)){tab='lancar';F.mode='g';F.step=1;F.edit=null;F.editT=null;F.editA=null;sessionStorage.setItem('gx-tab','lancar');history.replaceState(null,'',location.pathname)}}catch(e){}
+/* v208: exportar o orçamento para conferência (linhas, pagamentos e totais). Não leva saldos dos meios de pagamento. */
+function xpCat(id){var c=bById(id);return c?c.name:id}
+function xpPack(){
+  var st=stats(),B=preBuckets(),d=new Date();
+  var ls=S.budget.map(function(l){var q=+l.qty,u=+l.unit,flags=[];
+    if(!isNaN(q)&&!isNaN(u)&&Math.abs(q*u-l.val)>0.005)flags.push('qtd x unitário diferente do valor');
+    if(!bById(l.cat))flags.push('categoria inexistente');
+    return{id:l.id,categoria:xpCat(l.cat),linha:l.label||'',qtd:l.qty,unitario:l.unit,valor:l.val,moeda:l.cur,quando:l.when,saldo_em_dinheiro:!!l.bal,em_eur:r2(lEur(l)),alertas:flags}});
+  var cats={};ls.forEach(function(l){var c=cats[l.categoria]||(cats[l.categoria]={linhas:0,antes_eur:0,durante_eur:0,depois_eur:0});c.linhas++;
+    if(l.quando==='pre')c.antes_eur+=l.em_eur;else if(l.quando==='post')c.depois_eur+=l.em_eur;else c.durante_eur+=l.em_eur});
+  Object.keys(cats).forEach(function(k){var c=cats[k];c.antes_eur=r2(c.antes_eur);c.durante_eur=r2(c.durante_eur);c.depois_eur=r2(c.depois_eur);c.total_eur=r2(c.antes_eur+c.durante_eur+c.depois_eur)});
+  var gs=S.entries.filter(function(e){return e&&e.t==='g'}).map(function(e){return{id:e.id,data:e.date,categoria:xpCat(e.cat),linha:e.ln?((lnById(e.ln)||{}).label||e.ln):'',valor:e.amt,moeda:e.cur,eur:e.eur,brl:e.brl,meio:e.m,descricao:e.desc||e.note||''}});
+  var sy={};try{sy={nuvem_ligada:!!SYNC.on,sincronizado:!!SYNC.ready,config_na_nuvem:!!(SYNC.cfg&&SYNC.cfg.c),config_gravada_em:SYNC.cfg&&SYNC.cfg.ts?new Date(SYNC.cfg.ts).toISOString():null,lancamentos_na_nuvem:SYNC.ent.length,lancamentos_neste_aparelho:S.entries.length}}catch(e){}
+  var js='';try{js=(document.querySelector('script[src*="gastos.js"]').getAttribute('src')||'')}catch(e){}
+  var ap='';try{ap=(navigator.standalone||window.matchMedia('(display-mode: standalone)').matches)?'app na tela inicial':'navegador'}catch(e){}
+  return{app:'balcas2027',tipo:'orcamento-para-conferencia',gerado_em:d.toISOString(),script:js,aparelho:ap,
+    cambio:S.rates,viagem:S.trip,data_de_referencia:S.refDate||'',
+    totais_eur:{antes:r2(st.budP),durante:r2(st.budT),depois:r2(st.budO),geral:r2(st.budP+st.budT+st.budO),gasto_antes:r2(st.spentP),gasto_durante:r2(st.spentT),gasto_depois:r2(st.spentO)},
+    antes_em_reais_planejado_eur:r2(B.br.planned),antes_outra_moeda_planejado_eur:r2(B.out.planned),
+    categorias:cats,linhas:ls,pagamentos:gs,sincronizacao:sy}}
+function xpText(){return JSON.stringify(xpPack(),null,1)}
+function xpStamp(){var d=new Date(),p=function(n){return (n<10?'0':'')+n};return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())}
+function xpDl(){try{var b=new Blob([xpText()],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='balcas2027-orcamento-'+xpStamp()+'.json';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);toast('Arquivo do orçamento gerado')}catch(e){toast('Não consegui gerar o arquivo. Tente Copiar o texto.')}}
+function xpCopy(){var tx;try{tx=xpText()}catch(e){toast('Não consegui montar o texto');return}
+  function fb(){try{var ta=document.createElement('textarea');ta.value=tx;ta.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.appendChild(ta);ta.focus();ta.select();var ok=document.execCommand('copy');ta.remove();toast(ok?'Orçamento copiado. Cole na conversa':'Não consegui copiar. Use Baixar')}catch(e){toast('Não consegui copiar. Use Baixar')}}
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(tx).then(function(){toast('Orçamento copiado. Cole na conversa')},fb)}else fb()}
+function xpBox(){return '<div class="bkc" style="margin:16px 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)"><b>Orçamento para conferência</b><div class="hint" style="margin:4px 0 8px">Gera um arquivo com as linhas, os pagamentos e os totais calculados, para você enviar e eu validar. Não leva saldos dos cartões nem senhas.</div><div class="acts"><button type="button" class="btn sec sm" data-xp="dl">Baixar o arquivo</button><button type="button" class="btn sec sm" data-xp="cp">Copiar o texto</button></div></div>'}
+function xpBind(){$$('[data-xp]',$('#v-orc')).forEach(function(b){b.onclick=function(){if(b.dataset.xp==='dl')xpDl();else xpCopy()}})}
 function orcSeg(){return '<div class="seg orcseg" role="group" aria-label="Visão do orçamento"><button type="button" data-ov="tab" aria-pressed="'+(orcView==='tab')+'">Ver tabela</button><button type="button" data-ov="edit" aria-pressed="'+(orcView==='edit')+'">Configurar orçamento</button></div>'}
 function bindSeg(){$$('[data-ov]',$('#v-orc')).forEach(function(b){b.onclick=function(){orcView=b.dataset.ov;try{sessionStorage.setItem('gx-orc',orcView)}catch(e){}rOrc();window.scrollTo(0,0)}})}
 function ms(v){return new Intl.NumberFormat('pt-BR',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2}).format(v||0)}
@@ -1015,7 +1043,7 @@ function rOrcTab(){
     h=h.replace('@@TOP@@',top)})();
   h+='</tbody><tfoot>'+tot('Total geral<small class="pd">previsto '+money(tp/st.total)+'/dia · '+money((pbBr+pbOut+pbT+pbO)/st.total,'BRL')+'/dia</small>',tp,ts,'gt',pbBr+pbOut+pbT+pbO,B.br.spentB+B.out.spentB+st.spentTb+st.spentOb)+'<tr class="osub"><td colspan="4">Divisão por momento do pagamento</td></tr>'+tot('Antes da viagem · pago aqui em R$',B.br.planned,B.br.spent,'',pbBr,B.br.spentB)+tot('Antes da viagem · outra moeda',B.out.planned,B.out.spent,'',pbOut,B.out.spentB)+tot('Durante a viagem<small class="pd">previsto '+money(st.budT/st.total)+'/dia · '+money(st.budT/st.total*S.rates.eurBrl,'BRL')+'/dia</small>',st.budT,st.spentT,'',pbT,st.spentTb)+tot('Depois da viagem',st.budO,st.spentO,'',pbO,st.spentOb)+'</tfoot></table></div>';
   h+='<p class="hint">Em reais: previsto '+brl(tp)+' · gasto '+money(st.spentTb+st.spentPb+st.spentOb,'BRL')+'.</p><div class="acts"><button type="button" class="btn" data-ov="edit">Configurar orçamento</button></div></div>';
-  $('#v-orc').innerHTML=h;bindSeg();bindOW();
+  $('#v-orc').innerHTML=h+xpBox();bindSeg();bindOW();xpBind();
   $$('[data-goc]').forEach(function(r){r.onclick=function(){orcView='edit';try{sessionStorage.setItem('gx-orc','edit')}catch(e){}openCat(r.dataset.goc);rOrc();var t=$('[data-c="'+r.dataset.goc+'"]');if(t)t.scrollIntoView({block:'start'})}});
 }
 function rOrcTabF(){
@@ -1058,7 +1086,7 @@ function rOrcTabF(){
     tot('Fora do filtro<small class="pd">as outras linhas e os lançamentos sem subcategoria</small>',G.p-T.p,G.s-T.s,'',G.pb-T.pb,G.sb-T.sb)+
     tot('Total geral<small class="pd">o mesmo que sem filtro</small>',G.p,G.s,'',G.pb,G.sb)+
     '</tfoot></table></div><p class="hint">Em reais, neste filtro: previsto '+money(T.pb,'BRL')+' · gasto '+money(T.sb,'BRL')+'.</p><div class="acts"><button type="button" class="btn" data-ov="edit">Configurar orçamento</button></div></div>';
-  $('#v-orc').innerHTML=h;bindSeg();bindOW();
+  $('#v-orc').innerHTML=h+xpBox();bindSeg();bindOW();xpBind();
   $$('[data-goc]').forEach(function(r){r.onclick=function(){orcView='edit';try{sessionStorage.setItem('gx-orc','edit')}catch(e){}openCat(r.dataset.goc);rOrc();var t=$('[data-c="'+r.dataset.goc+'"]');if(t)t.scrollIntoView({block:'start'})}});
 }
 function rOrc(){
@@ -1085,7 +1113,7 @@ function rOrc(){
   else h+='<div class="acts"><button type="button" class="btn sec sm" data-addl="'+c.id+'">+ Linha em '+esc(c.name)+'</button></div>';
   h+='<div class="sbar" hidden><span>Alterações não salvas</span><button type="button" class="btn sm" data-sv>Salvar</button><button type="button" class="btn sec sm" data-cx>Cancelar</button></div>'+'</div></div>'});
   h+='<div class="acts"><button type="button" class="btn sec sm" id="b-rst">Restaurar orçamento padrão</button></div>';
-  $('#v-orc').innerHTML=orcSeg()+h;bindSeg();
+  $('#v-orc').innerHTML=orcSeg()+h+xpBox();bindSeg();xpBind();
   $$('.brow[data-l]').forEach(function(row){var l=S.budget.filter(function(x){return x.id===row.dataset.l})[0];if(!l)return;
     $('[data-rml]',row).onclick=function(){S.budget=S.budget.filter(function(x){return x.id!==l.id});save();render()}});
   $$('.card[data-c]').forEach(function(card){var bar=$('.sbar',card);
