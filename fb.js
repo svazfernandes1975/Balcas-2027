@@ -2,7 +2,7 @@
    Expõe window.FB. Se este arquivo não carregar (sem rede na primeira visita), o site segue funcionando só com o armazenamento local. */
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,setDoc,deleteDoc,onSnapshot,writeBatch} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,setDoc,deleteDoc,onSnapshot,writeBatch,runTransaction,query,orderBy,limit,getDocs} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 const firebaseConfig={
   apiKey:"AIzaSyD95ASCpiIlMUyrTAH5JpbLtcaQ5hFoy6E",
@@ -78,6 +78,24 @@ const FB={
       ops.slice(i,i+400).forEach(o=>{if(o.set)b.set(ref(o.set[0]),o.set[1]);else b.delete(ref(o.del))});
       b.commit().catch(e=>{W.w={err:e.code||'error'};calc()});
     }
+  },
+  /* v210: grava o orçamento só se a versão da nuvem for a mesma que este aparelho viu (rev). Antes de trocar, guarda a versão anterior em cfghist. */
+  async cfgSave(path,histCol,baseRev,payload,force){
+    const r=ref(path);
+    return runTransaction(db,async tx=>{
+      const s=await tx.get(r);const cur=s.exists()?s.data():null;const rev=(cur&&cur.rev)||0;
+      if(!force&&rev!==baseRev)return {ok:false,cur,rev};
+      const nr=Math.max(rev,baseRev)+1,pad=n=>String(n).padStart(6,'0');
+      /* uma versão gravada por app antigo (sem rev) é guardada no histórico antes de ser substituída */
+      if(cur&&cur.c&&!cur.rev)tx.set(ref(histCol+'/'+pad(nr)+'-L-'+Date.now().toString(36)),{c:cur.c,ts:cur.ts||0,rev:0,legacy:true,by:cur.by||'',dev:cur.dev||'',saved:Date.now()-1});
+      tx.set(ref(histCol+'/'+pad(nr)+'-'+Date.now().toString(36)),{c:payload.c,ts:payload.ts||0,rev:nr,by:payload.by||'',dev:payload.dev||'',saved:Date.now()});
+      tx.set(r,Object.assign({},payload,{rev:nr}));
+      return {ok:true,rev:nr};
+    });
+  },
+  async cfgHist(histCol,n){
+    const s=await getDocs(query(collection(db,BASE+'/'+histCol),orderBy('saved','desc'),limit(n||8)));
+    return s.docs.map(d=>Object.assign({id:d.id},d.data()));
   },
   strip(el){
     if(!document.getElementById('fbstrip-css')){

@@ -77,12 +77,14 @@ function migrate(o){
   return o}
 function load(){try{var r=localStorage.getItem(KEY);if(r){var o=JSON.parse(r);if(o&&(o.v===1||o.v===2||o.v===3))return migrate(o)}}catch(e){}return defaults()}
 var S=load();
+try{if(fixOrphans())MIGCHG=true}catch(e){}
 if(MIGCHG){MIGCHG=false;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}try{pushDiff()}catch(e){}}
 /* ---------- SYNC (Firebase: Firestore + login Google) ----------
    config: documento data/config; lançamentos: um documento por lançamento em entries/{id}.
    O localStorage continua sendo o cache local; o Firestore guarda a cópia compartilhada. */
-var SYNC={on:false,ready:false,uid:null,unsubs:[],pushed:{},cfgPushed:'',cfg:null,ent:[],cfgSeen:false,entSeen:false,cfgServer:false,entServer:false,cfgSig:null,entSig:null,bound:false,slow:false,slowT:0};
+var SYNC={on:false,ready:false,uid:null,unsubs:[],pushed:{},cfgPushed:'',cfg:null,ent:[],cfgSeen:false,entSeen:false,cfgServer:false,entServer:false,cfgSig:null,entSig:null,bound:false,slow:false,slowT:0,rev:0,hi:0,sendRev:0,cfgBusy:false,cfgAgain:false,cfgCache:false,cfgRetryT:0,healing:false,notice:null};
+var HIKEY='balcas2027-cfgrev',REJKEY='balcas2027-cfg-rejeitado';
 var CFGK=['v','cats','budget','methods','rates','extra','countries','route','trip','refDate','ratesAt','mc','mig'];
 var SKEY='balcas2027-synced';
 function cfgOf(o){var c={};CFGK.forEach(function(k){if(o[k]!==undefined)c[k]=o[k]});return c}
@@ -97,19 +99,80 @@ function refreshUI(){
   }
   try{document.dispatchEvent(new Event('gx-sync'))}catch(e){}
 }
-function applyCfg(c){Object.keys(c).forEach(function(k){S[k]=c[k]});if(!c.mig)delete S.mig;migrate(S);if(!S.last)S.last={method:'cash',cat:'almoco',cur:'EUR'}}
+/* v210: um lançamento nunca fica sem o meio de pagamento: se o cadastro do meio sumiu da lista, ele é recriado com o mesmo código */
+function fixOrphans(){
+  var KNOWNM={'mwuxlp06g351':'Pix'},have={},n=0,ch=false,made=[];S.methods.forEach(function(m){have[m.id]=1;if(/^Meio recuperado/.test(m.name||''))n++});
+  (S.entries||[]).forEach(function(e){if(!e)return;
+    ['m','from','to'].forEach(function(k){var id=e[k];if(!id||have[id])return;
+      var cur=(k==='m'&&e.cur)||'EUR',nm=KNOWNM[id]||('Meio recuperado '+(++n));
+      S.methods.push({id:id,name:nm,cur:cur,dcur:cur,init:0,cnt:false});have[id]=1;ch=true;made.push(nm)})});
+  if(ch){try{toast('Recriei o meio de pagamento que sumiu da lista: '+made.join(', ')+'. Confira o nome e o saldo em Meios.')}catch(e){}}
+  return ch}
+function applyCfg(c){Object.keys(c).forEach(function(k){S[k]=c[k]});if(!c.mig)delete S.mig;migrate(S);if(fixOrphans())MIGCHG=true;if(!S.last)S.last={method:'cash',cat:'almoco',cur:'EUR'}}
 function setBaseline(entList){SYNC.pushed={};entList.forEach(function(e){SYNC.pushed[e.id]=JSON.stringify(e)})}
 function pushDiff(){
   if(!SYNC.on||!SYNC.ready||!window.FB)return;
   var ops=[],cur={};
   S.entries.forEach(function(e){if(!e||!e.id)return;var j=JSON.stringify(e);cur[e.id]=j;if(SYNC.pushed[e.id]!==j)ops.push({set:['entries/'+e.id,jclean(e)]})});
   Object.keys(SYNC.pushed).forEach(function(id){if(!(id in cur))ops.push({del:'entries/'+id})});
-  var cj=JSON.stringify(cfgOf(S));
-  if(cj!==SYNC.cfgPushed)ops.push({set:['data/config',{c:jclean(cfgOf(S)),ts:Date.now()}]});
-  if(!ops.length)return;
-  SYNC.pushed=cur;SYNC.cfgPushed=cj;
-  FB.batch(ops);
+  if(ops.length){SYNC.pushed=cur;FB.batch(ops)}
+  cfgPush();
 }
+/* ---- v210: trava do orçamento (configuração). A gravação só vale se a versão da nuvem for a que este aparelho viu (rev);
+   senão a nuvem vence, o ajuste não salvo fica guardado e a versão anterior sempre fica no histórico (cfghist). ---- */
+function devLabel(){var ap='navegador';try{if(navigator.standalone||window.matchMedia('(display-mode: standalone)').matches)ap='app na tela inicial'}catch(e){}return ap}
+function setHi(r){if(r>SYNC.hi){SYNC.hi=r;try{localStorage.setItem(HIKEY,SYNC.uid+':'+r)}catch(e){}}}
+function stashLocal(why){try{localStorage.setItem(REJKEY,JSON.stringify({c:jclean(cfgOf(S)),at:Date.now(),why:why||''}))}catch(e){}SYNC.notice={at:Date.now(),why:why||''};try{toast('Seu último ajuste não foi salvo: '+(why||'a nuvem estava mais nova')+'. Ele ficou guardado em Versões salvas.')}catch(e){}}
+function cfgPush(force){
+  if(!window.FB||!SYNC.on||!SYNC.ready)return;
+  var cj=JSON.stringify(cfgOf(S));
+  if(!force&&cj===SYNC.cfgPushed)return;
+  if(!FB.cfgSave){FB.batch([{set:['data/config',{c:jclean(cfgOf(S)),ts:Date.now()}]}]);SYNC.cfgPushed=cj;return}
+  if(SYNC.cfgBusy){SYNC.cfgAgain=true;return}
+  SYNC.cfgBusy=true;clearTimeout(SYNC.cfgRetryT);
+  var base=force?Math.max(SYNC.rev,SYNC.hi):SYNC.rev;SYNC.sendRev=base+1;
+  var payload={c:jclean(cfgOf(S)),ts:Date.now(),by:(FB.user&&FB.user.email)||'',dev:devLabel()};
+  FB.cfgSave('data/config','cfghist',base,payload,!!force).then(function(r){
+    SYNC.cfgBusy=false;
+    if(r&&r.ok){SYNC.rev=r.rev;setHi(r.rev);SYNC.cfgPushed=cj;SYNC.cfgAgain=false;
+      if(JSON.stringify(cfgOf(S))!==cj)cfgPush();
+      try{document.dispatchEvent(new Event('gx-sync'))}catch(e){}}
+    else cfgConflict(r&&r.cur,r&&r.rev)
+  }).catch(function(e){
+    SYNC.cfgBusy=false;
+    if(e&&e.code==='permission-denied')return;
+    SYNC.cfgRetryT=setTimeout(function(){cfgPush()},8000)});
+}
+function cfgConflict(cur,rev){
+  if(cur&&cur.c){SYNC.cfg=cur;stashLocal('outro aparelho mudou o orçamento antes');SYNC.rev=rev||0;
+    if((rev||0)>=SYNC.hi){setHi(rev||0);applyCfg(cur.c);SYNC.cfgPushed=JSON.stringify(cfgOf(S));try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}if(MIGCHG){MIGCHG=false;SYNC.cfgPushed='';save()}refreshUI()}
+    else cfgHeal(cur)}
+}
+/* a nuvem "voltou no tempo" (rev menor do que já vimos): um app antigo gravou por cima. Restaura a última versão do histórico. */
+function cfgHeal(d){
+  if(SYNC.healing||!window.FB||!FB.cfgHist)return;SYNC.healing=true;
+  FB.cfgHist('cfghist',12).then(function(h){
+    SYNC.healing=false;
+    var last=null;(h||[]).forEach(function(x){if(x&&x.c&&!x.legacy&&(!last||(x.rev||0)>(last.rev||0)))last=x});
+    if(!last)return;
+    SYNC.rev=(d&&d.rev)||0;applyCfg(jclean(last.c));SYNC.cfgPushed='';
+    try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+    cfgPush(true);refreshUI();
+    try{toast('Um aparelho com o app desatualizado gravou o orçamento por cima. Restaurei a versão mais recente e guardei a outra em Versões salvas.')}catch(e){}
+  }).catch(function(){SYNC.healing=false})
+}
+/* aplica a configuração vinda da nuvem. Retorna 0 = não aplicou, 1 = aplicou, 2 = aplicou e migrou algo (precisa regravar) */
+function cfgIn(){
+  var d=SYNC.cfg;if(!d||!d.c)return 0;
+  var rv=d.rev||0;
+  if(rv<SYNC.hi){if(!SYNC.cfgCache){cfgHeal(d)}return 0}
+  var pend=SYNC.ready&&(SYNC.cfgBusy||JSON.stringify(cfgOf(S))!==SYNC.cfgPushed);
+  if(pend){
+    if(rv<=Math.max(SYNC.rev,SYNC.cfgBusy?SYNC.sendRev:0))return 0;
+    stashLocal('outro aparelho mudou o orçamento antes')}
+  SYNC.rev=rv;setHi(rv);
+  applyCfg(d.c);var mg=MIGCHG;MIGCHG=false;SYNC.cfgPushed=mg?'':JSON.stringify(cfgOf(S));
+  return mg?2:1}
 function step(changed){
   if(!SYNC.on||!SYNC.cfgSeen||!SYNC.entSeen)return;
   if(SYNC.ready&&!changed)return;
@@ -120,21 +183,21 @@ function step(changed){
     if(synced){S.entries=rem}
     else{S.entries=rem.concat(S.entries.filter(function(e){return e&&e.id&&!ids[e.id]}).map(jclean)).sort(byId)}
     setBaseline(rem);
-    if(SYNC.cfg&&SYNC.cfg.c){applyCfg(SYNC.cfg.c);SYNC.cfgPushed=MIGCHG?'':JSON.stringify(cfgOf(S));MIGCHG=false}else SYNC.cfgPushed='';
+    if(!cfgIn())SYNC.cfgPushed=(SYNC.cfg&&SYNC.cfg.c)?JSON.stringify(cfgOf(S)):'';
     try{localStorage.setItem(SKEY,SYNC.uid)}catch(e){}
     SYNC.ready=true;save();refreshUI();applyLock();return;
   }
   S.entries=SYNC.ent.slice().sort(byId);setBaseline(S.entries);
-  var mg=false;if(SYNC.cfg&&SYNC.cfg.c){applyCfg(SYNC.cfg.c);mg=MIGCHG;MIGCHG=false;SYNC.cfgPushed=mg?'':JSON.stringify(cfgOf(S))}
+  var mg=cfgIn()===2;
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
   if(mg)save();
   refreshUI();
 }
 function syncStop(){clearTimeout(SYNC.slowT);SYNC.slow=false;SYNC.unsubs.forEach(function(f){try{f()}catch(e){}});SYNC.unsubs=[];SYNC.on=false;SYNC.ready=false;SYNC.cfgSeen=SYNC.entSeen=SYNC.cfgServer=SYNC.entServer=false;SYNC.cfgSig=SYNC.entSig=null}
 function syncStart(u){
-  syncStop();SYNC.uid=u.uid;SYNC.on=true;SYNC.slowT=setTimeout(function(){SYNC.slow=true;applyLock()},12000);
+  syncStop();SYNC.uid=u.uid;SYNC.on=true;try{var hv=(localStorage.getItem(HIKEY)||'').split(':');SYNC.hi=hv[0]===u.uid?(+hv[1]||0):0}catch(e){SYNC.hi=0}SYNC.rev=0;SYNC.slowT=setTimeout(function(){SYNC.slow=true;applyLock()},12000);
   SYNC.unsubs.push(FB.watchDoc('gx-cfg','data/config',function(d,meta){
-    var sg=JSON.stringify(d);var ch=sg!==SYNC.cfgSig;SYNC.cfgSig=sg;SYNC.cfg=d;SYNC.cfgSeen=true;if(!meta.fromCache)SYNC.cfgServer=true;step(ch)}));
+    var sg=JSON.stringify(d);var ch=sg!==SYNC.cfgSig||(!meta.fromCache&&SYNC.cfgCache);SYNC.cfgCache=!!meta.fromCache;SYNC.cfgSig=sg;SYNC.cfg=d;SYNC.cfgSeen=true;if(!meta.fromCache)SYNC.cfgServer=true;step(ch)}));
   SYNC.unsubs.push(FB.watchCol('gx-ent','entries',function(list,meta){
     var sg=JSON.stringify(list);var ch=sg!==SYNC.entSig;SYNC.entSig=sg;SYNC.ent=list;SYNC.entSeen=true;if(!meta.fromCache)SYNC.entServer=true;step(ch)}));
 }
@@ -145,11 +208,11 @@ function cloudInfo(){
 }
 function forceUp(){
   if(!SYNC.on||!window.FB)return false;
-  var ops=[{set:['data/config',{c:jclean(cfgOf(S)),ts:Date.now()}]}],cur={};
+  var ops=[],cur={};
   S.entries.forEach(function(e){if(e&&e.id){cur[e.id]=JSON.stringify(e);ops.push({set:['entries/'+e.id,jclean(e)]})}});
   SYNC.ent.forEach(function(e){if(e&&e.id&&!(e.id in cur))ops.push({del:'entries/'+e.id})});
   FB.batch(ops);
-  SYNC.pushed=cur;SYNC.cfgPushed=JSON.stringify(cfgOf(S));SYNC.ready=true;
+  SYNC.pushed=cur;SYNC.ready=true;cfgPush(true);
   try{localStorage.setItem(SKEY,SYNC.uid)}catch(e){}
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
   return true;
@@ -158,7 +221,7 @@ function forceDown(){
   if(!SYNC.on||!window.FB)return false;
   if(!(SYNC.cfg&&SYNC.cfg.c)&&!SYNC.ent.length)return false;
   S.entries=SYNC.ent.slice().sort(byId);setBaseline(S.entries);
-  if(SYNC.cfg&&SYNC.cfg.c){applyCfg(SYNC.cfg.c);SYNC.cfgPushed=JSON.stringify(cfgOf(S))}
+  if(SYNC.cfg&&SYNC.cfg.c){applyCfg(SYNC.cfg.c);SYNC.cfgPushed=JSON.stringify(cfgOf(S));SYNC.rev=SYNC.cfg.rev||0;setHi(SYNC.rev)}
   SYNC.ready=true;
   try{localStorage.setItem(SKEY,SYNC.uid)}catch(e){}
   save();return true;
@@ -981,14 +1044,14 @@ function xpPack(){
     if(l.quando==='pre')c.antes_eur+=l.em_eur;else if(l.quando==='post')c.depois_eur+=l.em_eur;else c.durante_eur+=l.em_eur});
   Object.keys(cats).forEach(function(k){var c=cats[k];c.antes_eur=r2(c.antes_eur);c.durante_eur=r2(c.durante_eur);c.depois_eur=r2(c.depois_eur);c.total_eur=r2(c.antes_eur+c.durante_eur+c.depois_eur)});
   var gs=S.entries.filter(function(e){return e&&e.t==='g'}).map(function(e){return{id:e.id,data:e.date,categoria:xpCat(e.cat),linha:e.ln?((lnById(e.ln)||{}).label||e.ln):'',valor:e.amt,moeda:e.cur,eur:e.eur,brl:e.brl,meio:e.m,descricao:e.desc||e.note||''}});
-  var sy={};try{sy={nuvem_ligada:!!SYNC.on,sincronizado:!!SYNC.ready,config_na_nuvem:!!(SYNC.cfg&&SYNC.cfg.c),config_gravada_em:SYNC.cfg&&SYNC.cfg.ts?new Date(SYNC.cfg.ts).toISOString():null,lancamentos_na_nuvem:SYNC.ent.length,lancamentos_neste_aparelho:S.entries.length}}catch(e){}
+  var sy={};try{sy={nuvem_ligada:!!SYNC.on,sincronizado:!!SYNC.ready,config_na_nuvem:!!(SYNC.cfg&&SYNC.cfg.c),config_gravada_em:SYNC.cfg&&SYNC.cfg.ts?new Date(SYNC.cfg.ts).toISOString():null,lancamentos_na_nuvem:SYNC.ent.length,lancamentos_neste_aparelho:S.entries.length,revisao:SYNC.rev,revisao_maxima_vista:SYNC.hi,config_por:(SYNC.cfg&&SYNC.cfg.by)||'',config_aparelho:(SYNC.cfg&&SYNC.cfg.dev)||'',alteracao_pendente:JSON.stringify(cfgOf(S))!==SYNC.cfgPushed}}catch(e){}
   var js='';try{js=(document.querySelector('script[src*="gastos.js"]').getAttribute('src')||'')}catch(e){}
   var ap='';try{ap=(navigator.standalone||window.matchMedia('(display-mode: standalone)').matches)?'app na tela inicial':'navegador'}catch(e){}
   return{app:'balcas2027',tipo:'orcamento-para-conferencia',gerado_em:d.toISOString(),script:js,aparelho:ap,
     cambio:S.rates,viagem:S.trip,data_de_referencia:S.refDate||'',
     totais_eur:{antes:r2(st.budP),durante:r2(st.budT),depois:r2(st.budO),geral:r2(st.budP+st.budT+st.budO),gasto_antes:r2(st.spentP),gasto_durante:r2(st.spentT),gasto_depois:r2(st.spentO)},
     antes_em_reais_planejado_eur:r2(B.br.planned),antes_outra_moeda_planejado_eur:r2(B.out.planned),
-    categorias:cats,linhas:ls,pagamentos:gs,sincronizacao:sy}}
+    categorias:cats,linhas:ls,pagamentos:gs,meios:S.methods.map(function(m){return{id:m.id,nome:m.name,moeda:m.cur,conta_no_saldo:!!m.cnt}}),sincronizacao:sy}}
 function xpText(){return JSON.stringify(xpPack(),null,1)}
 function xpStamp(){var d=new Date(),p=function(n){return (n<10?'0':'')+n};return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())}
 function xpDl(){try{var b=new Blob([xpText()],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='balcas2027-orcamento-'+xpStamp()+'.json';document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);toast('Arquivo do orçamento gerado')}catch(e){toast('Não consegui gerar o arquivo. Tente Copiar o texto.')}}
@@ -996,7 +1059,119 @@ function xpCopy(){var tx;try{tx=xpText()}catch(e){toast('Não consegui montar o 
   function fb(){try{var ta=document.createElement('textarea');ta.value=tx;ta.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.appendChild(ta);ta.focus();ta.select();var ok=document.execCommand('copy');ta.remove();toast(ok?'Orçamento copiado. Cole na conversa':'Não consegui copiar. Use Baixar')}catch(e){toast('Não consegui copiar. Use Baixar')}}
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(tx).then(function(){toast('Orçamento copiado. Cole na conversa')},fb)}else fb()}
 function xpBox(){return '<div class="bkc" style="margin:16px 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)"><b>Orçamento para conferência</b><div class="hint" style="margin:4px 0 8px">Gera um arquivo com as linhas, os pagamentos e os totais calculados, para você enviar e eu validar. Não leva saldos dos cartões nem senhas.</div><div class="acts"><button type="button" class="btn sec sm" data-xp="dl">Baixar o arquivo</button><button type="button" class="btn sec sm" data-xp="cp">Copiar o texto</button></div></div>'}
-function xpBind(){$$('[data-xp]',$('#v-orc')).forEach(function(b){b.onclick=function(){if(b.dataset.xp==='dl')xpDl();else xpCopy()}})}
+function xpBind(){$$('[data-xp]',$('#v-orc')).forEach(function(b){b.onclick=function(){if(b.dataset.xp==='dl')xpDl();else xpCopy()}});
+  $$('[data-ck="retry"]',$('#v-orc')).forEach(function(b){b.onclick=function(){cfgPush(false);toast('Tentando gravar…');setTimeout(function(){try{rOrc()}catch(e){}},1500)}});verLoad()}
+
+/* ---- v210: Conferência automática + Versões salvas ---- */
+var REF=[
+  {k:'Hotel Astoria (Zagreb)',re:/astoria/i,cat:/hosped/i,eur:315},
+  {k:'Central Apartments (Ljubljana)',re:/central/i,cat:/hosped/i,eur:425},
+  {k:"Tesla's Gastro House (Plitvice)",re:/tesla/i,cat:/hosped/i,eur:313},
+  {k:'Airbnb Ivan (Split)',re:/ivan/i,cat:/hosped/i,eur:270},
+  {k:'Airbnb Mery (Dubrovnik)',re:/mery/i,cat:/hosped/i,eur:393},
+  {k:'Airbnb Garden Hideout (Kotor)',re:/hideout/i,cat:/hosped/i,eur:298.17},
+  {k:'Hotel Olympia Sky (Vodice)',re:/olympia/i,cat:/hosped/i,eur:474},
+  {k:'Hotel Mirjana (Rastoke)',re:/mirjana/i,cat:/hosped/i,eur:115},
+  {k:'Hotel Capital (Zagreb)',re:/capital/i,cat:/hosped/i,eur:159},
+  {k:'Ingresso Plitvice',re:/plitvice/i,cat:/ingress|passeio/i,eur:46,when:'pre'},
+  {k:'Ingresso Postojna + Predjama',re:/postojna/i,cat:/ingress|passeio/i,eur:110,when:'pre'},
+  {k:'Ingresso Muralhas de Dubrovnik',re:/muralhas/i,cat:/ingress|passeio/i,eur:80,when:'pre'},
+  {k:'Castelo de Ljubljana + funicular',re:/ljubljana/i,cat:/ingress|passeio/i,eur:42,when:'pre'},
+  {k:'Castelo de Bled',re:/bled/i,cat:/ingress|passeio/i,eur:38,when:'pre'},
+  {k:'Aluguel do carro (voucher)',re:/aluguel/i,cat:/transp/i,eur:723.66,when:'pre'},
+  {k:'Transfer Zagreb (Welcome Pickups)',re:/transfer/i,cat:/transp/i,eur:34.5,when:'pre'}
+];
+var REFSUM={hosp:2762.17,ingrPre:316,ingrTrip:200};
+function fmE(v){return ms(v)}
+function chkRun(){
+  var R=[];function add(lv,t,d){R.push({lv:lv,t:t,d:d||''})}
+  var st=stats(),tot=r2(st.budP+st.budT+st.budO),B=S.budget;
+  function cn(l){var c=bById(l.cat);return c?c.name:''}
+  /* --- internas --- */
+  var q=B.filter(function(l){var a=+l.qty,u=+l.unit;return !isNaN(a)&&!isNaN(u)&&Math.abs(a*u-l.val)>0.005});
+  q.length?add('bad','Quantidade × unitário diferente do valor em '+q.length+' linha(s)',q.map(function(l){return (l.label||cn(l))}).join(', ')):add('ok','Quantidade × unitário = valor em todas as '+B.length+' linhas');
+  var s=0;B.forEach(function(l){s+=lEur(l)});
+  Math.abs(s-tot)>0.02?add('bad','A soma das linhas não bate com o total do orçamento',fmE(s)+' × '+fmE(tot)):add('ok','Soma das linhas = total do orçamento ('+fmE(tot)+')');
+  var nc=B.filter(function(l){return !bById(l.cat)});
+  nc.length?add('bad',nc.length+' linha(s) sem categoria',nc.map(function(l){return l.label}).join(', ')):add('ok','Todas as linhas têm categoria');
+  var nz=B.filter(function(l){return !(+l.val>0)});
+  nz.length?add('warn',nz.length+' linha(s) com valor zero ou negativo',nz.map(function(l){return (l.label||cn(l))}).join(', ')):add('ok','Nenhuma linha com valor zero ou negativo');
+  var dup={};B.forEach(function(l){var k=l.cat+'|'+String(l.label||'').trim().toLowerCase()+'|'+l.when;(dup[k]=dup[k]||[]).push(l)});
+  var dd=Object.keys(dup).filter(function(k){return dup[k].length>1});
+  dd.length?add('warn','Linhas repetidas (possível soma em dobro)',dd.map(function(k){return dup[k][0].label||cn(dup[k][0])}).join(', ')):add('ok','Nenhuma linha repetida');
+  var G=S.entries.filter(function(e){return e&&e.t==='g'});
+  var nm=G.filter(function(e){return !mById(e.m)});
+  nm.length?add('bad',nm.length+' lançamento(s) com meio de pagamento inexistente'):add('ok','Todos os '+G.length+' lançamentos têm meio de pagamento');
+  var rc=S.methods.filter(function(m){return /^Meio recuperado/.test(m.name||'')});
+  if(rc.length)add('warn','Meio de pagamento recriado automaticamente: renomeie em Meios',rc.map(function(m){return m.name}).join(', '));
+  var nl=G.filter(function(e){return e.ln&&!lnById(e.ln)});
+  nl.length?add('bad',nl.length+' lançamento(s) ligado(s) a uma linha que não existe mais'):add('ok','Todos os lançamentos estão ligados a linhas existentes');
+  var nv=G.filter(function(e){return (e.cur==='EUR'&&Math.abs((e.eur||0)-e.amt)>0.01)||(e.cur==='BRL'&&Math.abs((e.brl||0)-e.amt)>0.01)});
+  nv.length?add('bad',nv.length+' lançamento(s) com valor em euro ou reais que não confere com o valor lançado'):add('ok','Valores em € e R$ dos lançamentos conferem');
+  (S.rates&&S.rates.eurBrl>0&&S.rates.usdBrl>0)?add('ok','Cotações preenchidas (€1 = R$ '+String(S.rates.eurBrl).replace('.',',')+')'):add('bad','Cotação do euro ou do dólar vazia');
+  var pp=[];B.forEach(function(l){var sp=0,n=0;G.forEach(function(e){if(e.ln===l.id){sp+=(e.eur||0);n++}});if(n){var pl=lEur(l);if(pl>0&&Math.abs(sp-pl)/pl>0.05)pp.push((l.label||cn(l))+': pago '+fmE(sp)+', previsto '+fmE(pl))}});
+  if(pp.length)add('info','Pago diferente do previsto (normal quando o câmbio muda)',pp.join(' · '));
+  /* --- contra o portal --- */
+  var rd=[],miss=[],ok=0;
+  REF.forEach(function(r){
+    var f=B.filter(function(l){return r.re.test(l.label||'')&&r.cat.test(cn(l))});
+    if(!f.length){miss.push(r.k+': linha não encontrada');return}
+    if(f.length>1){miss.push(r.k+': '+f.length+' linhas parecidas');return}
+    var l=f[0],v=lEur(l);
+    if(Math.abs(v-r.eur)>1.0001)rd.push(r.k+': orçamento '+fmE(v)+', portal '+fmE(r.eur));
+    else if(r.when&&l.when!==r.when)rd.push(r.k+': está em "'+(l.when==='pre'?'Antes':'Durante')+'" no orçamento, deveria estar em "'+(r.when==='pre'?'Antes':'Durante')+'"');
+    else ok++});
+  rd.length?add('warn',rd.length+' valor(es) diferente(s) do portal',rd.join(' · ')):add('ok',ok+' valores de hotéis, ingressos, carro e transfer batem com o portal');
+  if(miss.length)add('warn','Itens do portal que não achei no orçamento',miss.join(' · '));
+  var hs=0;B.forEach(function(l){if(/hosped/i.test(cn(l)))hs+=lEur(l)});
+  Math.abs(hs-REFSUM.hosp)>1.0001?add('warn','Total de hospedagem: orçamento '+fmE(hs)+', portal '+fmE(REFSUM.hosp)):add('ok','Total de hospedagem bate com o portal ('+fmE(hs)+')');
+  var ip=0,it=0;B.forEach(function(l){if(/ingress|passeio/i.test(cn(l))&&!/opcional/i.test(l.label||'')){if(l.when==='pre')ip+=lEur(l);else it+=lEur(l)}});
+  Math.abs(ip-REFSUM.ingrPre)>1.0001?add('warn','Ingressos "Antes" (sem opcionais): orçamento '+fmE(ip)+', portal '+fmE(REFSUM.ingrPre)):add('ok','Ingressos "Antes" batem com o portal ('+fmE(ip)+')');
+  Math.abs(it-REFSUM.ingrTrip)>1.0001?add('warn','Passeios "Durante": orçamento '+fmE(it)+', portal '+fmE(REFSUM.ingrTrip)):add('ok','Passeios "Durante" batem com o portal ('+fmE(it)+')');
+  /* --- nuvem --- */
+  if(window.FB&&FB.user){
+    if(!SYNC.on||!SYNC.ready)add('warn','Ainda não sincronizado com a nuvem');
+    else{
+      var pend=JSON.stringify(cfgOf(S))!==SYNC.cfgPushed;
+      pend?add('warn','Há ajuste deste aparelho ainda não gravado na nuvem','__retry__'):add('ok','Orçamento gravado na nuvem (revisão '+(SYNC.rev||0)+')');
+      (SYNC.ent.length!==S.entries.length)?add('bad','Lançamentos: '+S.entries.length+' neste aparelho, '+SYNC.ent.length+' na nuvem'):add('ok',S.entries.length+' lançamentos iguais neste aparelho e na nuvem');
+      if(SYNC.notice)add('warn','Seu último ajuste não foi salvo porque outro aparelho mudou o orçamento antes ('+new Date(SYNC.notice.at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+')','Ficou guardado em Versões salvas, abaixo.')}
+  }
+  return R}
+function chkBox(){
+  var R;try{R=chkRun()}catch(e){return '<div class="bkc" style="margin:16px 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)"><b>Conferência automática</b><div class="hint">Não consegui rodar a conferência agora.</div></div>'}
+  var n={ok:0,warn:0,bad:0};R.forEach(function(r){if(n[r.lv]!==undefined)n[r.lv]++});
+  var col={ok:'var(--c-tip)',warn:'var(--c-eat)',bad:'var(--c-warn)',info:'var(--muted)'},ic={ok:'✓',warn:'⚠',bad:'✕',info:'ℹ'};
+  function row(r){return '<li style="display:flex;gap:8px;margin:6px 0"><b style="color:'+col[r.lv]+';flex:none;width:1.2em">'+ic[r.lv]+'</b><span>'+esc(r.t)+(r.d&&r.d!=='__retry__'?'<small class="hint" style="display:block">'+esc(r.d)+'</small>':'')+(r.d==='__retry__'?' <button type="button" class="btn sec sm" data-ck="retry">Gravar agora</button>':'')+'</span></li>'}
+  var al=R.filter(function(r){return r.lv!=='ok'}),oks=R.filter(function(r){return r.lv==='ok'});
+  var head=n.bad?'<b style="color:var(--c-warn)">'+n.bad+' problema(s)</b>':(n.warn?'<b style="color:var(--c-eat)">'+n.warn+' aviso(s)</b>':'<b style="color:var(--c-tip)">Tudo conferido</b>');
+  return '<div class="bkc" id="gx-chk" style="margin:16px 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)"><b>Conferência automática</b> · '+head+' <span class="hint">('+n.ok+' itens ok)</span>'
+    +'<div class="hint" style="margin:4px 0 6px">Roda sozinha toda vez que a tela abre: soma, quantidade × valor, meios de pagamento, lançamentos, comparação com o portal e estado da nuvem.</div>'
+    +(al.length?'<ul style="list-style:none;padding:0;margin:0">'+al.map(row).join('')+'</ul>':'')
+    +'<details style="margin-top:6px"><summary class="hint" style="cursor:pointer">Ver o que está ok</summary><ul style="list-style:none;padding:0;margin:0">'+oks.map(row).join('')+'</ul></details></div>'}
+var VER={tok:0,list:[]};
+function verBox(){
+  if(!window.FB||!FB.user||!FB.cfgHist)return '';
+  return '<div class="bkc" style="margin:16px 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)"><b>Versões salvas</b><div class="hint" style="margin:4px 0 8px">A nuvem guarda uma cópia do orçamento e dos meios de pagamento a cada gravação. Se algo voltar errado, restaure uma versão. Os lançamentos não mudam.</div><div id="gx-ver" class="hint">Carregando…</div></div>'}
+function verDraw(){
+  var el=$('#gx-ver');if(!el)return;
+  var rows=[],rj=null;try{rj=JSON.parse(localStorage.getItem(REJKEY)||'null')}catch(e){}
+  function nmeios(c){return (c&&c.methods||[]).map(function(m){return m.name}).join(', ')}
+  function when(t){return t?new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'?'}
+  if(rj&&rj.c)rows.push({lab:'Ajuste não salvo deste aparelho · '+when(rj.at),c:rj.c});
+  VER.list.forEach(function(v){rows.push({lab:when(v.saved)+(v.legacy?' · gravada por app antigo':'')+' · '+((v.dev||'aparelho ?'))+(v.by?' · '+v.by.split('@')[0]:''),c:v.c,rev:v.rev})});
+  if(!rows.length){el.textContent='Ainda não há versões. A primeira aparece na próxima alteração do orçamento.';return}
+  VER.rows=rows;
+  el.innerHTML='<ul style="list-style:none;padding:0;margin:0">'+rows.map(function(r,i){var c=r.c||{};return '<li style="margin:8px 0;padding-top:8px;border-top:1px solid var(--line)"><span style="color:var(--ink)">'+esc(r.lab)+'</span><small class="hint" style="display:block">'+(c.budget||[]).length+' linhas · meios: '+esc(nmeios(c)||'—')+'</small><button type="button" class="btn sec sm" data-vr="'+i+'" style="margin-top:4px">Restaurar esta versão</button></li>'}).join('')+'</ul>';
+  $$('[data-vr]',el).forEach(function(b){b.onclick=function(){var r=VER.rows[+b.dataset.vr];if(!r)return;
+    if(!confirm('Restaurar esta versão do orçamento e dos meios de pagamento?\n\n'+r.lab+'\n\nOs lançamentos não mudam.'))return;
+    applyCfg(jclean(r.c));S.last=S.last||{method:'cash',cat:'almoco',cur:'EUR'};save();render();toast('Versão restaurada')}});
+}
+function verLoad(){
+  var el=$('#gx-ver');if(!el||!window.FB||!FB.cfgHist||!FB.user)return;
+  var tok=++VER.tok;
+  FB.cfgHist('cfghist',8).then(function(l){if(tok!==VER.tok)return;VER.list=l||[];verDraw()}).catch(function(){var e2=$('#gx-ver');if(e2)e2.textContent='Não consegui carregar as versões agora.'})}
+
 function orcSeg(){return '<div class="seg orcseg" role="group" aria-label="Visão do orçamento"><button type="button" data-ov="tab" aria-pressed="'+(orcView==='tab')+'">Ver tabela</button><button type="button" data-ov="edit" aria-pressed="'+(orcView==='edit')+'">Configurar orçamento</button></div>'}
 function bindSeg(){$$('[data-ov]',$('#v-orc')).forEach(function(b){b.onclick=function(){orcView=b.dataset.ov;try{sessionStorage.setItem('gx-orc',orcView)}catch(e){}rOrc();window.scrollTo(0,0)}})}
 function ms(v){return new Intl.NumberFormat('pt-BR',{style:'currency',currency:'EUR',minimumFractionDigits:2,maximumFractionDigits:2}).format(v||0)}
@@ -1043,7 +1218,7 @@ function rOrcTab(){
     h=h.replace('@@TOP@@',top)})();
   h+='</tbody><tfoot>'+tot('Total geral<small class="pd">previsto '+money(tp/st.total)+'/dia · '+money((pbBr+pbOut+pbT+pbO)/st.total,'BRL')+'/dia</small>',tp,ts,'gt',pbBr+pbOut+pbT+pbO,B.br.spentB+B.out.spentB+st.spentTb+st.spentOb)+'<tr class="osub"><td colspan="4">Divisão por momento do pagamento</td></tr>'+tot('Antes da viagem · pago aqui em R$',B.br.planned,B.br.spent,'',pbBr,B.br.spentB)+tot('Antes da viagem · outra moeda',B.out.planned,B.out.spent,'',pbOut,B.out.spentB)+tot('Durante a viagem<small class="pd">previsto '+money(st.budT/st.total)+'/dia · '+money(st.budT/st.total*S.rates.eurBrl,'BRL')+'/dia</small>',st.budT,st.spentT,'',pbT,st.spentTb)+tot('Depois da viagem',st.budO,st.spentO,'',pbO,st.spentOb)+'</tfoot></table></div>';
   h+='<p class="hint">Em reais: previsto '+brl(tp)+' · gasto '+money(st.spentTb+st.spentPb+st.spentOb,'BRL')+'.</p><div class="acts"><button type="button" class="btn" data-ov="edit">Configurar orçamento</button></div></div>';
-  $('#v-orc').innerHTML=h+xpBox();bindSeg();bindOW();xpBind();
+  $('#v-orc').innerHTML=h+chkBox()+xpBox()+verBox();bindSeg();bindOW();xpBind();
   $$('[data-goc]').forEach(function(r){r.onclick=function(){orcView='edit';try{sessionStorage.setItem('gx-orc','edit')}catch(e){}openCat(r.dataset.goc);rOrc();var t=$('[data-c="'+r.dataset.goc+'"]');if(t)t.scrollIntoView({block:'start'})}});
 }
 function rOrcTabF(){
@@ -1086,7 +1261,7 @@ function rOrcTabF(){
     tot('Fora do filtro<small class="pd">as outras linhas e os lançamentos sem subcategoria</small>',G.p-T.p,G.s-T.s,'',G.pb-T.pb,G.sb-T.sb)+
     tot('Total geral<small class="pd">o mesmo que sem filtro</small>',G.p,G.s,'',G.pb,G.sb)+
     '</tfoot></table></div><p class="hint">Em reais, neste filtro: previsto '+money(T.pb,'BRL')+' · gasto '+money(T.sb,'BRL')+'.</p><div class="acts"><button type="button" class="btn" data-ov="edit">Configurar orçamento</button></div></div>';
-  $('#v-orc').innerHTML=h+xpBox();bindSeg();bindOW();xpBind();
+  $('#v-orc').innerHTML=h+chkBox()+xpBox()+verBox();bindSeg();bindOW();xpBind();
   $$('[data-goc]').forEach(function(r){r.onclick=function(){orcView='edit';try{sessionStorage.setItem('gx-orc','edit')}catch(e){}openCat(r.dataset.goc);rOrc();var t=$('[data-c="'+r.dataset.goc+'"]');if(t)t.scrollIntoView({block:'start'})}});
 }
 function rOrc(){
@@ -1113,7 +1288,7 @@ function rOrc(){
   else h+='<div class="acts"><button type="button" class="btn sec sm" data-addl="'+c.id+'">+ Linha em '+esc(c.name)+'</button></div>';
   h+='<div class="sbar" hidden><span>Alterações não salvas</span><button type="button" class="btn sm" data-sv>Salvar</button><button type="button" class="btn sec sm" data-cx>Cancelar</button></div>'+'</div></div>'});
   h+='<div class="acts"><button type="button" class="btn sec sm" id="b-rst">Restaurar orçamento padrão</button></div>';
-  $('#v-orc').innerHTML=orcSeg()+h+xpBox();bindSeg();xpBind();
+  $('#v-orc').innerHTML=orcSeg()+h+chkBox()+xpBox()+verBox();bindSeg();xpBind();
   $$('.brow[data-l]').forEach(function(row){var l=S.budget.filter(function(x){return x.id===row.dataset.l})[0];if(!l)return;
     $('[data-rml]',row).onclick=function(){S.budget=S.budget.filter(function(x){return x.id!==l.id});save();render()}});
   $$('.card[data-c]').forEach(function(card){var bar=$('.sbar',card);
