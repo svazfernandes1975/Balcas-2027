@@ -1076,7 +1076,7 @@ var REF=[
   {k:'Airbnb Ivan (Split)',re:/ivan/i,cat:/hosped/i,eur:270},
   {k:'Airbnb Mery (Dubrovnik)',re:/mery/i,cat:/hosped/i,eur:393},
   {k:'Airbnb Garden Hideout (Kotor)',re:/hideout/i,cat:/hosped/i,eur:298.17},
-  {k:'Hotel Olympia Sky (Vodice)',re:/olympia/i,cat:/hosped/i,eur:474},
+  {k:'Hotel Olympia Sky (Vodice)',re:/olympia/i,cat:/hosped/i,eur:396.51},
   {k:'Hotel Mirjana (Rastoke)',re:/mirjana/i,cat:/hosped/i,eur:115},
   {k:'Hotel Capital (Zagreb)',re:/capital/i,cat:/hosped/i,eur:159},
   {k:'Ingresso Plitvice',re:/plitvice/i,cat:/ingress|passeio/i,eur:46,when:'pre'},
@@ -1087,7 +1087,7 @@ var REF=[
   {k:'Aluguel do carro (voucher)',re:/aluguel/i,cat:/transp/i,eur:723.66,when:'pre'},
   {k:'Transfer Zagreb (Welcome Pickups)',re:/transfer/i,cat:/transp/i,eur:34.5,when:'pre'}
 ];
-var REFSUM={hosp:2781.19,ingrPre:316,ingrTrip:160};
+var REFSUM={hosp:2703.70,ingrPre:316,ingrTrip:160};
 function fmE(v){return ms(v)}
 function chkRun(){
   var R=[];function add(lv,t,d){R.push({lv:lv,t:t,d:d||''})}
