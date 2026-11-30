@@ -754,11 +754,17 @@ function meiosCard(es){
   es.forEach(function(e){if(e.t!=='g')return;var k=e.m||'?',o=by[k]||(by[k]={n:0,eur:0,brl:0,deb:0});o.n++;o.eur+=e.eur;o.brl+=entryBrl(e);o.deb+=debited(e);tn++;te+=e.eur;tb+=entryBrl(e)});
   var ks=Object.keys(by).sort(function(a,b){return by[b].eur-by[a].eur});
   if(!ks.length){box.hidden=true;box.innerHTML='';return}
+  /* sem filtro, entram também os meios que ainda não têm gasto, para mostrar o saldo de todos */
+  var zero=[];if(!fxCount())S.methods.forEach(function(m){if(!by[m.id])zero.push(m.id)});
   box.hidden=false;
+  function saldo(m){if(!m)return '<td class="sdo">—</td>';var bl=balance(m);
+    return '<td class="sdo'+(bl<-0.005?' sdn':'')+'">'+money(bl,m.cur)+(m.cur!=='EUR'?'<small>≈ '+money(toEUR(bl,m.cur))+'</small>':'')+(m.cnt?'':'<small>não conta no saldo</small>')+'</td>'}
   var rows=ks.map(function(k){var o=by[k],m=mById(k),pc=te>0?Math.round(o.eur/te*100):0;
     var extra=(m&&m.cur!=='EUR'&&m.cur!=='BRL')?'<small>debitado '+money(o.deb,m.cur)+'</small>':'';
-    return '<tr><td>'+esc(m?m.name:'Meio removido')+'<small class="pd">'+o.n+' lançamento'+(o.n>1?'s':'')+' · '+pc+'% do total</small></td><td class="cg">'+money(o.eur)+extra+'</td><td class="cp">'+money(o.brl,'BRL')+'</td></tr>'}).join('');
-  box.innerHTML='<h3>Gasto por meio de pagamento</h3><p class="hint">'+(fxCount()?'Só dos lançamentos que passam pelos filtros acima.':'Todos os gastos lançados.')+' Saques e correções de saldo não entram.</p><div class="tblw"><table class="otbl mtot"><thead><tr><th>Meio</th><th>Gasto em €</th><th>Em R$</th></tr></thead><tbody>'+rows+'</tbody><tfoot><tr class="ot"><td>Total<small class="pd">'+tn+' lançamento'+(tn>1?'s':'')+'</small></td><td class="cg">'+money(te)+'</td><td class="cp">'+money(tb,'BRL')+'</td></tr></tfoot></table></div>'}
+    return '<tr><td>'+esc(m?m.name:'Meio removido')+'<small class="pd">'+o.n+' lançamento'+(o.n>1?'s':'')+' · '+pc+'% do total</small></td><td class="cg">'+money(o.eur)+extra+'</td><td class="cp">'+money(o.brl,'BRL')+'</td>'+saldo(m)+'</tr>'}).join('')
+   +zero.map(function(id){var m=mById(id);return '<tr><td>'+esc(m.name)+'<small class="pd">sem lançamentos</small></td><td class="cg">'+money(0)+'</td><td class="cp">'+money(0,'BRL')+'</td>'+saldo(m)+'</tr>'}).join('');
+  var avail=0;S.methods.forEach(function(m){if(m.cnt)avail+=toEUR(balance(m),m.cur)});
+  box.innerHTML='<h3>Gasto e saldo por meio de pagamento</h3><p class="hint">'+(fxCount()?'O gasto é só dos lançamentos que passam pelos filtros acima.':'Todos os gastos lançados.')+' Saques e correções de saldo não entram no gasto. O saldo é o de agora e não muda com os filtros.</p><div class="tblw"><table class="otbl mtot"><thead><tr><th>Meio</th><th>Gasto em €</th><th>Em R$</th><th>Saldo</th></tr></thead><tbody>'+rows+'</tbody><tfoot><tr class="ot"><td>Total<small class="pd">'+tn+' lançamento'+(tn>1?'s':'')+'</small></td><td class="cg">'+money(te)+'</td><td class="cp">'+money(tb,'BRL')+'</td><td class="sdo'+(avail<-0.005?' sdn':'')+'">'+money(avail)+'<small>só os meios que contam</small></td></tr></tfoot></table></div>'}
 function drawList(){
   var es=S.entries.filter(fxMatch).sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:(a.id<b.id?1:-1)});
   var gsum=0,gb=0,gn=0;es.forEach(function(e){if(e.t==='g'){gsum+=e.eur;gb+=entryBrl(e);gn++}});

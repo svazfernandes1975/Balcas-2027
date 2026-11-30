@@ -369,3 +369,4 @@ section#gastos.day{margin-top:8px}section#gastos .day-h{margin-bottom:8px;paddin
 .gx .crt i{font-style:normal;font-size:11px}
 .gx .crt.digitada,.gx .crt.gravada{color:var(--ink);font-weight:600}
 .gx .lnk{background:none;border:0;padding:6px 0;font:inherit;font-size:13px;color:var(--accent);text-decoration:underline;cursor:pointer;min-height:32px}
+.gx .otbl.mtot th:nth-child(4){background:none;color:var(--ink)}.gx .otbl.mtot td.sdo{color:var(--ink);font-weight:600;text-align:right;white-space:nowrap;font-size:13.5px}.gx .otbl.mtot td.sdo.sdn{color:var(--c-warn)}.gx .otbl.mtot td.sdo small{display:block;font-weight:400;font-size:11px;color:var(--muted);white-space:normal}.gx .otbl.mtot td,.gx .otbl.mtot th{padding-left:6px;padding-right:6px}
