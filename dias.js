@@ -13,7 +13,7 @@ D('17/05','Seg','zagreb','Zagreb',0,[3,2,3,1,2,3,0,2],'Dolac, catedral e Ilica: 
 D('18/05','Ter','ljubljana','Zagreb → Ljubljana',140,[3,2,3,1,3,2,2,3],'Retirada do carro no aeroporto às 11:00, estrada até Ljubljana, almoço no Krakovo, castelo e centro histórico com volta pelo rio.','1h45'),
 D('19/05','Qua','ljubljana','Lago Bled',110,[3,3,3,5,3,3,2,3],'Lago Bled cedo: castelo, pletna e kremšnita; a volta ao lago é opcional.','1h40'),
 D('20/05','Qui','ljubljana','Postojna, Predjama e Trieste',258,[4,4,3,4,5,3,4,5],'O dia mais carregado: Postojna, Predjama e Trieste, com ~260 km e volta à noite.','3h45'),
-D('21/05','Sex','plitvice','Ljubljana → Plitvice',260,[1,1,3,2,2,1,3,2],'Café no Mercado Central, estrada até Plitvice (com parada opcional em Barać) e tarde livre no hotel.','3h15'),
+D('21/05','Sex','plitvice','Ljubljana → Plitvice',260,[1,1,3,2,2,1,3,2],'Café no Mercado Central, estrada até Plitvice (com parada opcional em Barać) e fim de tarde no hotel (check-in a partir das 17:00).','3h15'),
 D('22/05','Sáb','plitvice','Parque de Plitvice',40,[1,0,3,5,4,4,2,4],'Dia inteiro no parque pelo percurso H (8,9 km, com barco e ônibus) e jantar em Rakovica.','1h00'),
 D('23/05','Dom','split','Plitvice → Split',290,[2,3,3,2,3,2,4,3],'Smiljan (desvio de 60 km), estrada até Split, Peristilo, Riva ao pôr do sol e jantar no Bokeria.','4h00'),
 D('24/05','Seg','split','Split',0,[5,5,4,2,4,3,0,3],'Porões, catedral e campanário, Portão de Ouro e São Martinho; Marjan é opcional.',''),

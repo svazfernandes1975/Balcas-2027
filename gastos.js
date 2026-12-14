@@ -1072,7 +1072,7 @@ function xpBind(){$$('[data-xp]',$('#v-orc')).forEach(function(b){b.onclick=func
 var REF=[
   {k:'Hotel Astoria (Zagreb)',re:/astoria/i,cat:/hosped/i,eur:315},
   {k:'Central Apartments (Ljubljana)',re:/central/i,cat:/hosped/i,eur:443.85},
-  {k:"Tesla's Gastro House (Plitvice)",re:/tesla/i,cat:/hosped/i,eur:313},
+  {k:"Tesla's Gastro House (Plitvice)",re:/tesla/i,cat:/hosped/i,eur:228},
   {k:'Airbnb Ivan (Split)',re:/ivan/i,cat:/hosped/i,eur:270},
   {k:'Airbnb Mery (Dubrovnik)',re:/mery/i,cat:/hosped/i,eur:393},
   {k:'Airbnb Garden Hideout (Kotor)',re:/hideout/i,cat:/hosped/i,eur:298.17},
@@ -1087,7 +1087,7 @@ var REF=[
   {k:'Aluguel do carro (voucher)',re:/aluguel/i,cat:/transp/i,eur:723.66,when:'pre'},
   {k:'Transfer Zagreb (Welcome Pickups)',re:/transfer/i,cat:/transp/i,eur:34.5,when:'pre'}
 ];
-var REFSUM={hosp:2703.70,ingrPre:316,ingrTrip:160};
+var REFSUM={hosp:2618.70,ingrPre:316,ingrTrip:160};
 function fmE(v){return ms(v)}
 function chkRun(){
   var R=[];function add(lv,t,d){R.push({lv:lv,t:t,d:d||''})}
