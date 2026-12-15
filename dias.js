@@ -89,19 +89,7 @@ function inject(){
 /* mapa: cores conforme os dias passam */
 var STOPS=[['zagreb',0,3,'Zagreb'],['ljubljana',3,6,'Ljubljana'],['plitvice',6,8,'Plitvice'],['split',8,11,'Split'],['dubrovnik',11,14,'Dubrovnik'],['kotor',14,17,'Kotor'],['sibenik',17,19,'Šibenik · Vodice'],['rastoke',19,20,'Rastoke'],['zagreb-final',20,22,'Zagreb final']];
 function paintMap(dayIdx){
- var svg=document.querySelector('svg[aria-label^="Mapa"]');if(!svg)return;
- var NS='http://www.w3.org/2000/svg';
- function st(s,e){return dayIdx>=e?'d':dayIdx>=s?'c':'f'}
- function dot(href,s,e,num){var a=svg.querySelector('a[href="'+href+'.html"]');if(!a)return;var c=a.querySelector('circle'),t=a.querySelector('text[text-anchor="middle"]'),k=st(s,e);
-  var old=a.querySelector('.mpulse');if(old)old.remove();
-  if(k==='d'){c.setAttribute('fill','var(--c-tip)');c.setAttribute('stroke','none');if(t){t.textContent='✓';t.setAttribute('fill','#fff')}}
-  else if(k==='c'){c.setAttribute('fill','var(--accent)');c.setAttribute('stroke','none');if(t){t.textContent=num;t.setAttribute('fill','var(--accent-ink)')}
-   var r=document.createElementNS(NS,'circle');r.setAttribute('class','mpulse');r.setAttribute('cx',c.getAttribute('cx'));r.setAttribute('cy',c.getAttribute('cy'));r.setAttribute('r','11');a.insertBefore(r,c)}
-  else{c.setAttribute('fill','var(--surface)');c.setAttribute('stroke','var(--accent)');c.setAttribute('stroke-width','2');if(t){t.textContent=num;t.setAttribute('fill','var(--accent)')}}}
- STOPS.forEach(function(x,i){dot(x[0],x[1],x[2],String(i+1))});
- var tr=svg.querySelector('a[href="trieste.html"] circle');if(tr){var k=dayIdx>=6?'d':dayIdx===5?'c':'f';tr.setAttribute('fill',k==='d'?'var(--c-tip)':k==='c'?'var(--accent)':'var(--surface)');tr.setAttribute('stroke',k==='d'?'var(--c-tip)':'var(--accent)')}
- [].forEach.call(svg.querySelectorAll('.rseg'),function(l){var i=+l.dataset.i,arrived=dayIdx>=STOPS[i+1][1];
-  l.setAttribute('stroke',arrived?'var(--c-tip)':'var(--route)');l.setAttribute('stroke-dasharray',arrived?'none':'6 4');l.setAttribute('stroke-opacity',arrived?'1':'.7')});
+ if(window.ROTAMAP)window.ROTAMAP.paint(dayIdx,STOPS);
  var lg=document.getElementById('maplg');if(lg){var cur=STOPS.filter(function(x){return dayIdx>=x[1]&&false||(dayIdx>=x[1]-0&&dayIdx<x[2])})[0];
   var msg=dayIdx<0?'A viagem ainda não começou.':dayIdx>=L.length?'Viagem concluída.':(cur?'<b>Agora: '+cur[3]+'</b> · dia '+(dayIdx+1)+' de '+L.length:'');
   lg.innerHTML='<span><i class="ld"></i>já visitado</span><span><i class="lc"></i>etapa atual</span><span><i class="lf"></i>a visitar</span><span>'+msg+'</span>'}}
